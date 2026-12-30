@@ -1,0 +1,89 @@
+# OpenReply on Kunal's VPS, beside Coolify. Lives in /opt/openreply on the server.
+#   cd /opt/openreply && docker compose up -d
+# - Nothing here publishes a port. Only the web app is reachable, through Coolify's proxy, over HTTPS.
+# - Service names start with "openreply-" on purpose: Coolify's network already has a "redis" and a "postgres".
+# - Memory limits keep the other apps on this server safe.
+name: openreply
+
+x-common: &common
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+x-app: &app
+  <<: *common
+  image: ghcr.io/singhkunal2050/openreply:${IMAGE_TAG:?set IMAGE_TAG in .env}
+  env_file: .env
+  depends_on:
+    openreply-db: { condition: service_healthy }
+    openreply-redis: { condition: service_healthy }
+
+services:
+  openreply-db:
+    <<: *common
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: openreply
+      POSTGRES_USER: openreply
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes: ["db:/var/lib/postgresql/data"]
+    networks: [internal]
+    mem_limit: 256m
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U openreply"], interval: 5s, timeout: 5s, retries: 10 }
+
+  openreply-redis:
+    <<: *common
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction"]
+    volumes: ["redis:/data"]
+    networks: [internal]
+    mem_limit: 160m
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 5s, retries: 10 }
+
+  openreply-web:
+    <<: *app
+    command: ["sh", "-c", "npx prisma migrate deploy && exec npm run start"]
+    networks: [internal, coolify]
+    mem_limit: 640m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(() => process.exit(0), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - traefik.http.routers.openreply.rule=Host(`${APP_HOST}`)
+      - traefik.http.routers.openreply.entrypoints=https
+      - traefik.http.routers.openreply.tls=true
+      - traefik.http.routers.openreply.tls.certresolver=letsencrypt
+      - traefik.http.routers.openreply.service=openreply
+      - traefik.http.services.openreply.loadbalancer.server.port=3000
+      - traefik.http.routers.openreply-http.rule=Host(`${APP_HOST}`)
+      - traefik.http.routers.openreply-http.entrypoints=http
+      - traefik.http.routers.openreply-http.middlewares=openreply-https
+      - traefik.http.middlewares.openreply-https.redirectscheme.scheme=https
+
+  openreply-worker:
+    <<: *app
+    command: ["npm", "run", "worker"]
+    networks: [internal]
+    mem_limit: 448m
+
+  openreply-cron:
+    <<: *app
+    command: ["sh", "scripts/cron.sh"]
+    environment: { CRON_BASE_URL: "http://openreply-web:3000" }
+    networks: [internal]
+    mem_limit: 64m
+    depends_on:
+      openreply-web: { condition: service_healthy }
+
+networks:
+  internal: {}
+  coolify: { external: true }
+
+volumes:
+  db: {}
+  redis: {}
