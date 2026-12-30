@@ -1,0 +1,13 @@
+#!/bin/bash
+# Saves one key into OpenReply's private settings file without showing it.
+# Usage: /opt/openreply/set-key RESEND_API_KEY
+set -eu
+file=${ENV_FILE:-/opt/openreply/.env}; name=${1:-}
+case "$name" in RESEND_API_KEY|META_APP_ID|FACEBOOK_APP_SECRET|META_LOGIN_CONFIG_ID) ;; *) echo "Choose: RESEND_API_KEY, META_APP_ID, FACEBOOK_APP_SECRET or META_LOGIN_CONFIG_ID"; exit 1;; esac
+read -rsp "Paste $name, then press Enter (it stays hidden): " v; echo
+v=$(printf %s "$v" | tr -d '[:space:]')
+[ -n "$v" ] || { echo "Nothing was pasted. Nothing changed."; exit 1; }
+[[ $v =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "That has characters a key should not have. Nothing changed."; exit 1; }
+[ "$name" != RESEND_API_KEY ] || [[ $v == re_* ]] || { echo "Resend keys start with re_ . Nothing changed."; exit 1; }
+sed -i "s|^$name=.*|$name=$v|" "$file"
+echo "Saved, ${#v} characters. Now run: cd /opt/openreply && docker compose up -d"
