@@ -52,7 +52,7 @@ services:
       retries: 20
       start_period: 30s
     labels:
-      - traefik.enable=true
+      - traefik.enable=${PUBLIC:-false} # true once the domain points here, or the HTTPS certificate request fails
       - traefik.docker.network=coolify
       - traefik.http.routers.openreply.rule=Host(`${APP_HOST}`)
       - traefik.http.routers.openreply.entrypoints=https
